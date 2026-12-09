@@ -130,6 +130,7 @@ namespace UnitTests.Infrastructure.McpServer.Tools
 
             // Assert
             result.Should().NotBeNull();
+            mockReader.Verify(x => x.Dispose(), Times.Once);
             mockDatabaseContext.Verify(x => x.ExecuteQueryAsync(
                 query,
                 It.IsAny<Core.Application.Models.ToolCallTimeoutContext?>(),
@@ -210,6 +211,40 @@ namespace UnitTests.Infrastructure.McpServer.Tools
             
             // Assert
             result.Should().Contain(expectedErrorMessage);
+        }
+
+        [Fact(DisplayName = "EQT-009: ExecuteQueryTool disposes the reader when reading results fails")]
+        public async Task EQT009()
+        {
+            // Arrange
+            var query = "SELECT 1";
+            var mockDatabaseContext = new Mock<IDatabaseContext>();
+            var mockReader = new Mock<IAsyncDataReader>();
+            mockReader.Setup(x => x.FieldCount)
+                .Returns(1);
+            mockReader.Setup(x => x.GetColumnNames())
+                .Returns(new[] { "Value" });
+            mockReader.Setup(x => x.ReadAsync(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Read failed"));
+
+            mockDatabaseContext.Setup(x => x.ExecuteQueryAsync(
+                query,
+                It.IsAny<Core.Application.Models.ToolCallTimeoutContext?>(),
+                It.IsAny<int?>(),
+                It.IsAny<QueryStatisticsOptions?>(),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(mockReader.Object);
+
+            var mockOptions = new Mock<IOptions<DatabaseConfiguration>>();
+            mockOptions.Setup(o => o.Value).Returns(new DatabaseConfiguration { TotalToolCallTimeoutSeconds = null });
+            var tool = new ExecuteQueryTool(mockDatabaseContext.Object, mockOptions.Object);
+
+            // Act
+            var result = await tool.ExecuteQuery(query);
+
+            // Assert
+            result.Should().Contain("Read failed");
+            mockReader.Verify(x => x.Dispose(), Times.Once);
         }
     }
 }

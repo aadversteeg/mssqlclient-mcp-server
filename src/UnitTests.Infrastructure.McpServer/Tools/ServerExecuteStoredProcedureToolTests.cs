@@ -99,6 +99,7 @@ namespace UnitTests.Infrastructure.McpServer.Tools
             
             // Assert
             result.Should().NotBeNull();
+            mockReader.Verify(x => x.Dispose(), Times.Once);
             mockServerDatabase.Verify(x => x.ExecuteStoredProcedureAsync(
                 databaseName,
                 procedureName,

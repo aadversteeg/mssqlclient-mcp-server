@@ -86,7 +86,7 @@ Cell output is limited to {MaxCellOutputLength} characters per cell (0 = no limi
                 }
                 
                 var statisticsOptions = new QueryStatisticsOptions(includeIoStats, includeExecutionPlan);
-                var reader = await _databaseContext.ExecuteStoredProcedureAsync(procedureName, paramDict, timeoutContext, timeoutSeconds, statisticsOptions);
+                using var reader = await _databaseContext.ExecuteStoredProcedureAsync(procedureName, paramDict, timeoutContext, timeoutSeconds, statisticsOptions);
 
                 // Format results into a readable table
                 return await reader.ToToolResult(stopwatch, maxCellOutputLength ?? _configuration.MaxCellOutputLength);
