@@ -49,7 +49,7 @@ namespace Core.Infrastructure.McpServer.Tools
             {
                 var statisticsOptions = new QueryStatisticsOptions(includeIoStats, includeExecutionPlan);
                 var stopwatch = Stopwatch.StartNew();
-                var reader = await _databaseContext.ExecuteQueryAsync(query, timeoutContext, timeoutSeconds, statisticsOptions);
+                using var reader = await _databaseContext.ExecuteQueryAsync(query, timeoutContext, timeoutSeconds, statisticsOptions);
 
                 // Format results into a readable table
                 return await reader.ToToolResult(stopwatch, maxCellOutputLength ?? _configuration.MaxCellOutputLength);

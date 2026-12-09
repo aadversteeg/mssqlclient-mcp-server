@@ -582,64 +582,71 @@ namespace Core.Infrastructure.SqlClient
             // Create a new connection that will be owned by the reader
             var connection = new SqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken);
-            
-            // If a database name is specified and it's not Azure SQL, change the database context
-            if (!string.IsNullOrWhiteSpace(databaseName) && !capabilities.IsAzureSqlDatabase)
+
+            try
             {
-                // First check if the database exists
-                string checkDbQuery = "SELECT COUNT(*) FROM sys.databases WHERE name = @dbName AND state_desc = 'ONLINE'";
-                using (var checkCommand = new SqlCommand(checkDbQuery, connection))
+                // If a database name is specified and it's not Azure SQL, change the database context
+                if (!string.IsNullOrWhiteSpace(databaseName) && !capabilities.IsAzureSqlDatabase)
                 {
-                    checkCommand.Parameters.AddWithValue("@dbName", databaseName);
-                    int dbCount = Convert.ToInt32(await checkCommand.ExecuteScalarAsync(cancellationToken));
-                    
-                    if (dbCount == 0)
+                    // First check if the database exists
+                    string checkDbQuery = "SELECT COUNT(*) FROM sys.databases WHERE name = @dbName AND state_desc = 'ONLINE'";
+                    using (var checkCommand = new SqlCommand(checkDbQuery, connection))
                     {
-                        connection.Dispose();
-                        throw new InvalidOperationException($"Database '{databaseName}' does not exist or is not online");
+                        checkCommand.Parameters.AddWithValue("@dbName", databaseName);
+                        int dbCount = Convert.ToInt32(await checkCommand.ExecuteScalarAsync(cancellationToken));
+                    
+                        if (dbCount == 0)
+                        {
+                            throw new InvalidOperationException($"Database '{databaseName}' does not exist or is not online");
+                        }
+                    }
+
+                    // Change database context
+                    string useDbCommand = $"USE [{databaseName}]";
+                    using (var useCommand = new SqlCommand(useDbCommand, connection))
+                    {
+                        await useCommand.ExecuteNonQueryAsync(cancellationToken);
                     }
                 }
-                
-                // Change database context
-                string useDbCommand = $"USE [{databaseName}]";
-                using (var useCommand = new SqlCommand(useDbCommand, connection))
+
+                // Capture SQL Server info messages (e.g. SET STATISTICS TIME ON output)
+                var infoMessages = new List<string>();
+                connection.InfoMessage += (sender, e) => infoMessages.Add(e.Message);
+
+                // Enable statistics to capture server-side metrics
+                var statsCommands = new List<string> { "SET STATISTICS TIME ON" };
+                if (statisticsOptions?.IncludeIoStats == true)
+                    statsCommands.Add("SET STATISTICS IO ON");
+                if (statisticsOptions?.IncludeExecutionPlan == true)
+                    statsCommands.Add("SET STATISTICS XML ON");
+
+                using (var statsCommand = new SqlCommand(string.Join("; ", statsCommands), connection))
                 {
-                    await useCommand.ExecuteNonQueryAsync(cancellationToken);
+                    statsCommand.CommandTimeout = timeoutSeconds ?? _configuration.DefaultCommandTimeoutSeconds;
+                    await statsCommand.ExecuteNonQueryAsync(cancellationToken);
                 }
+
+                // Execute the query
+                var command = new SqlCommand(query, connection)
+                {
+                    CommandTimeout = timeoutSeconds ?? _configuration.DefaultCommandTimeoutSeconds
+                };
+
+                // Register cancellation to cancel the command if requested
+                cancellationToken.Register(() => command.Cancel());
+
+                // The caller disposes the reader, which closes the connection
+                var sqlReader = await command.ExecuteReaderAsync(CommandBehavior.CloseConnection, cancellationToken);
+
+                // Wrap the SqlDataReader with an AsyncDataReaderAdapter
+                return new AsyncDataReaderAdapter(sqlReader, infoMessages);
             }
-            
-            // Capture SQL Server info messages (e.g. SET STATISTICS TIME ON output)
-            var infoMessages = new List<string>();
-            connection.InfoMessage += (sender, e) => infoMessages.Add(e.Message);
-
-            // Enable statistics to capture server-side metrics
-            var statsCommands = new List<string> { "SET STATISTICS TIME ON" };
-            if (statisticsOptions?.IncludeIoStats == true)
-                statsCommands.Add("SET STATISTICS IO ON");
-            if (statisticsOptions?.IncludeExecutionPlan == true)
-                statsCommands.Add("SET STATISTICS XML ON");
-
-            using (var statsCommand = new SqlCommand(string.Join("; ", statsCommands), connection))
+            catch (Exception)
             {
-                statsCommand.CommandTimeout = timeoutSeconds ?? _configuration.DefaultCommandTimeoutSeconds;
-                await statsCommand.ExecuteNonQueryAsync(cancellationToken);
+                // Release the connection when anything fails before the reader takes ownership of it
+                connection.Dispose();
+                throw;
             }
-
-            // Execute the query
-            var command = new SqlCommand(query, connection)
-            {
-                CommandTimeout = timeoutSeconds ?? _configuration.DefaultCommandTimeoutSeconds
-            };
-
-            // Register cancellation to cancel the command if requested
-            cancellationToken.Register(() => command.Cancel());
-
-            // We're returning the reader which will keep the connection open
-            // The caller is responsible for disposing both the reader and the connection when done
-            var sqlReader = await command.ExecuteReaderAsync(CommandBehavior.CloseConnection, cancellationToken);
-
-            // Wrap the SqlDataReader with an AsyncDataReaderAdapter
-            return new AsyncDataReaderAdapter(sqlReader, infoMessages);
         }
         
         /// <summary>
